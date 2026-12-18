@@ -1381,3 +1381,157 @@ fn test_dispute_timeout_before_14_days_fails() {
     escrow_client.resolve_dispute_timeout(&p_id, &true, &None);
 }
 
+
+#[test]
+fn test_global_approved_arbiters_cannot_override_project_panel() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let contract_id = env.register_contract(None, TrustPayEscrow);
+    let escrow_client = TrustPayEscrowClient::new(&env, &contract_id);
+
+    let admin = Address::generate(&env);
+    escrow_client.initialize(&admin, &None);
+
+    let g1 = Address::generate(&env);
+    let g2 = Address::generate(&env);
+    let mut global = Vec::new(&env);
+    global.push_back(g1.clone());
+    global.push_back(g2.clone());
+    escrow_client.set_approved_arbiters(&global);
+
+    let client_addr = Address::generate(&env);
+    let freelancer_addr = Address::generate(&env);
+    let a1 = Address::generate(&env);
+    let a2 = Address::generate(&env);
+    let a3 = Address::generate(&env);
+
+    let token_admin = Address::generate(&env);
+    let token_contract = env.register_stellar_asset_contract(token_admin);
+    token::StellarAssetClient::new(&env, &token_contract).mint(&client_addr, &1000);
+
+    let mut amounts = Vec::new(&env);
+    amounts.push_back(1000);
+    let mut panel = Vec::new(&env);
+    panel.push_back(a1.clone());
+    panel.push_back(a2.clone());
+    panel.push_back(a3.clone());
+
+    let p_id = escrow_client.create_project_multisig(
+        &client_addr,
+        &Some(freelancer_addr),
+        &panel,
+        &token_contract,
+        &amounts,
+        &false,
+    );
+
+    assert!(!escrow_client.is_authorized_arbiter(&p_id, &g1));
+    assert!(!escrow_client.is_authorized_arbiter(&p_id, &g2));
+
+    escrow_client.raise_dispute(&client_addr, &p_id);
+
+    // Panel members still resolve normally.
+    escrow_client.resolve_dispute_multisig(&p_id, &a1, &a2, &400, &600, &None);
+    assert_eq!(escrow_client.get_project(&p_id).state, ProjectState::Completed);
+}
+
+#[test]
+#[should_panic(expected = "Arbiter 1 is not authorized")]
+fn test_global_arbiters_rejected_for_project_panel() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let contract_id = env.register_contract(None, TrustPayEscrow);
+    let escrow_client = TrustPayEscrowClient::new(&env, &contract_id);
+
+    let admin = Address::generate(&env);
+    escrow_client.initialize(&admin, &None);
+
+    let g1 = Address::generate(&env);
+    let g2 = Address::generate(&env);
+    let mut global = Vec::new(&env);
+    global.push_back(g1.clone());
+    global.push_back(g2.clone());
+    escrow_client.set_approved_arbiters(&global);
+
+    let client_addr = Address::generate(&env);
+    let freelancer_addr = Address::generate(&env);
+    let a1 = Address::generate(&env);
+    let a2 = Address::generate(&env);
+    let a3 = Address::generate(&env);
+
+    let token_admin = Address::generate(&env);
+    let token_contract = env.register_stellar_asset_contract(token_admin);
+    token::StellarAssetClient::new(&env, &token_contract).mint(&client_addr, &1000);
+
+    let mut amounts = Vec::new(&env);
+    amounts.push_back(1000);
+    let mut panel = Vec::new(&env);
+    panel.push_back(a1);
+    panel.push_back(a2);
+    panel.push_back(a3);
+
+    let p_id = escrow_client.create_project_multisig(
+        &client_addr,
+        &Some(freelancer_addr),
+        &panel,
+        &token_contract,
+        &amounts,
+        &false,
+    );
+
+    escrow_client.raise_dispute(&client_addr, &p_id);
+    escrow_client.resolve_dispute_multisig(&p_id, &g1, &g2, &1000, &0, &None);
+}
+
+#[test]
+fn test_project_can_opt_into_global_arbiter_pool() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let contract_id = env.register_contract(None, TrustPayEscrow);
+    let escrow_client = TrustPayEscrowClient::new(&env, &contract_id);
+
+    let admin = Address::generate(&env);
+    escrow_client.initialize(&admin, &None);
+
+    let g1 = Address::generate(&env);
+    let g2 = Address::generate(&env);
+    let mut global = Vec::new(&env);
+    global.push_back(g1.clone());
+    global.push_back(g2.clone());
+    escrow_client.set_approved_arbiters(&global);
+
+    let client_addr = Address::generate(&env);
+    let freelancer_addr = Address::generate(&env);
+    let a1 = Address::generate(&env);
+    let a2 = Address::generate(&env);
+
+    let token_admin = Address::generate(&env);
+    let token_contract = env.register_stellar_asset_contract(token_admin);
+    token::StellarAssetClient::new(&env, &token_contract).mint(&client_addr, &1000);
+
+    let mut amounts = Vec::new(&env);
+    amounts.push_back(1000);
+    let mut panel = Vec::new(&env);
+    panel.push_back(a1);
+    panel.push_back(a2);
+
+    let p_id = escrow_client.create_project_multisig(
+        &client_addr,
+        &Some(freelancer_addr),
+        &panel,
+        &token_contract,
+        &amounts,
+        &false,
+    );
+
+    assert!(!escrow_client.is_authorized_arbiter(&p_id, &g1));
+    escrow_client.set_use_global_arbiter_pool(&p_id, &true);
+    assert!(escrow_client.is_authorized_arbiter(&p_id, &g1));
+
+    escrow_client.raise_dispute(&client_addr, &p_id);
+    escrow_client.resolve_dispute_multisig(&p_id, &g1, &g2, &500, &500, &None);
+    assert_eq!(escrow_client.get_project(&p_id).state, ProjectState::Completed);
+}

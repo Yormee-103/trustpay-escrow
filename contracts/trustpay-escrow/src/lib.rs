@@ -58,6 +58,7 @@ pub struct Project {
     pub accrued_yield: i128,
     pub arbiters: Vec<Address>,
     pub dispute_raised_at: u64,
+    pub use_global_arbiter_pool: bool,
 }
 
 #[contracttype]
@@ -154,6 +155,16 @@ impl TrustPayEscrow {
         env.storage().persistent().set(&DataKey::Project(project_id), &project);
     }
 
+    /// Opts a project into (or out of) the global ApprovedArbiters pool.
+    /// When disabled (the default), only the project's own arbiters may rule.
+    pub fn set_use_global_arbiter_pool(env: Env, project_id: u64, enabled: bool) {
+        let mut project: Project = env.storage().persistent().get(&DataKey::Project(project_id)).unwrap();
+        project.client.require_auth();
+        assert!(project.state == ProjectState::Active, "Project is not active");
+        project.use_global_arbiter_pool = enabled;
+        env.storage().persistent().set(&DataKey::Project(project_id), &project);
+    }
+
     pub fn is_authorized_arbiter(env: Env, project_id: u64, arbiter: Address) -> bool {
         let project: Project = env.storage().persistent().get(&DataKey::Project(project_id)).unwrap();
         check_authorized_arbiter(&env, &project, &arbiter)
@@ -244,6 +255,7 @@ impl TrustPayEscrow {
             accrued_yield: 0,
             arbiters,
             dispute_raised_at: 0,
+            use_global_arbiter_pool: false,
         };
 
         let count: u64 = env.storage().persistent().get(&DataKey::ProjectCount).unwrap_or(0);
@@ -749,10 +761,13 @@ fn check_authorized_arbiter(env: &Env, project: &Project, arbiter: &Address) -> 
             return true;
         }
     }
-    if let Some(approved) = env.storage().persistent().get::<DataKey, Vec<Address>>(&DataKey::ApprovedArbiters) {
-        for a in approved.iter() {
-            if a == *arbiter {
-                return true;
+    // The global pool is only a fallback for projects that explicitly opt in.
+    if project.use_global_arbiter_pool {
+        if let Some(approved) = env.storage().persistent().get::<DataKey, Vec<Address>>(&DataKey::ApprovedArbiters) {
+            for a in approved.iter() {
+                if a == *arbiter {
+                    return true;
+                }
             }
         }
     }
